@@ -1,0 +1,25 @@
+package com.anil.ecommerce.userservice.dto;
+
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+
+public record UserProfileRequest(
+
+        @Pattern(
+                regexp = "^[0-9]{10,15}$",
+                message = "Phone number must contain 10 to 15 digits"
+        )
+        String phoneNumber,
+
+        @Size(
+                max = 500,
+                message = "Profile image URL cannot exceed 500 characters"
+        )
+        String profileImageUrl,
+
+        @Size(
+                max = 1000,
+                message = "Bio cannot exceed 1000 characters"
+        )
+        String bio
+) {}
