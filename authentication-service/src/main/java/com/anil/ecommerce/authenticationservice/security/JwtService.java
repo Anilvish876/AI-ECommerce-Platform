@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
 import java.util.Date;
+import java.util.UUID;
 
 @Service
 public class JwtService {
@@ -29,8 +30,8 @@ public class JwtService {
         this.jwtExpirationMs = jwtExpirationMs;
     }
 
-    // Generate JWT token
-    public String generateToken(String email) {
+    // Generate JWT token with email and user ID
+    public String generateToken(String email, UUID userId) {
 
         Date issuedAt = new Date();
         Date expiration = new Date(
@@ -39,10 +40,19 @@ public class JwtService {
 
         return Jwts.builder()
                 .subject(email)
+                .claim("userId", userId.toString())
                 .issuedAt(issuedAt)
                 .expiration(expiration)
                 .signWith(signingKey)
                 .compact();
+    }
+
+    // Extract user ID from JWT
+    public UUID extractUserId(String token) {
+        String userId = extractAllClaims(token)
+                .get("userId", String.class);
+
+        return UUID.fromString(userId);
     }
 
     // Extract email from JWT

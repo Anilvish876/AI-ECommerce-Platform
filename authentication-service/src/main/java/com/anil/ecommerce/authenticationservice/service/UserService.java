@@ -90,7 +90,10 @@ public class UserService {
 
         // 3. Generate JWT
         String accessToken =
-                jwtService.generateToken(user.getEmail());
+                jwtService.generateToken(
+                        user.getEmail(),
+                        user.getId()
+                );
 
         String refreshToken =
                 refreshTokenService.createRefreshToken(user);
@@ -117,7 +120,10 @@ public class UserService {
         AppUser user = rotationResult.user();
 
         String newAccessToken =
-                jwtService.generateToken(user.getEmail());
+                jwtService.generateToken(
+                        user.getEmail(),
+                        user.getId()
+                );
 
         return new AuthResponse(
                 user.getId(),
