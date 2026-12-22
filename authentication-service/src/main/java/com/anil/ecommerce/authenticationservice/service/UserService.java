@@ -92,7 +92,8 @@ public class UserService {
         String accessToken =
                 jwtService.generateToken(
                         user.getEmail(),
-                        user.getId()
+                        user.getId(),
+                        user.getRole()
                 );
 
         String refreshToken =
@@ -122,7 +123,8 @@ public class UserService {
         String newAccessToken =
                 jwtService.generateToken(
                         user.getEmail(),
-                        user.getId()
+                        user.getId(),
+                        user.getRole()
                 );
 
         return new AuthResponse(
