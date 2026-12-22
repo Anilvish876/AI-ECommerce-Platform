@@ -1,5 +1,6 @@
 package com.anil.ecommerce.orderservice.service;
 
+import com.anil.ecommerce.orderservice.client.InventoryClient;
 import com.anil.ecommerce.orderservice.client.ProductClient;
 import com.anil.ecommerce.orderservice.dto.CreateOrderRequest;
 import com.anil.ecommerce.orderservice.dto.OrderItemRequest;
@@ -21,7 +22,10 @@ import org.springframework.data.domain.Pageable;
 import com.anil.ecommerce.orderservice.dto.OrderStatusHistoryResponse;
 import jakarta.persistence.OptimisticLockException;
 import org.springframework.dao.OptimisticLockingFailureException;
+import com.anil.ecommerce.orderservice.dto.ReserveStockRequest;
+import com.anil.ecommerce.orderservice.dto.StockReservationResponse;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.math.BigDecimal;
 import java.util.UUID;
@@ -33,15 +37,18 @@ public class OrderService {
     private final OrderRepository orderRepository;
     private final ProductClient productClient;
     private final OrderStatusHistoryRepository orderStatusHistoryRepository;
+    private final InventoryClient inventoryClient;
 
     public OrderService(
             OrderRepository orderRepository,
             ProductClient productClient,
-            OrderStatusHistoryRepository orderStatusHistoryRepository
+            OrderStatusHistoryRepository orderStatusHistoryRepository,
+            InventoryClient inventoryClient
     ) {
         this.orderRepository = orderRepository;
         this.productClient = productClient;
         this.orderStatusHistoryRepository = orderStatusHistoryRepository;
+        this.inventoryClient = inventoryClient;
     }
 
     @Transactional
@@ -101,6 +108,67 @@ public class OrderService {
 
         Order savedOrder = orderRepository.save(order);
 
+
+
+        List<OrderItem> reservedItems = new ArrayList<>();
+
+        try {
+            for (OrderItem item : savedOrder.getItems()) {
+
+                inventoryClient.reserveStock(
+                        item.getProductId(),
+                        new ReserveStockRequest(
+                                savedOrder.getId(),
+                                item.getQuantity()
+                        )
+                );
+
+                // Track successfully reserved items.
+                reservedItems.add(item);
+            }
+
+        } catch (FeignException exception) {
+
+            // Compensate: release previously reserved stock.
+            boolean compensationFailed = false;
+
+            for (OrderItem reservedItem : reservedItems) {
+                try {
+                    inventoryClient.releaseStock(
+                            reservedItem.getProductId(),
+                            savedOrder.getId()
+                    );
+                } catch (FeignException compensationException) {
+                    compensationFailed = true;
+                }
+            }
+
+            // Compensation failure takes priority because stock may remain reserved.
+            if (compensationFailed) {
+                throw new InventoryServiceUnavailableException(
+                        "Order reservation failed and one or more stock releases "
+                                + "also failed. Manual reconciliation may be required."
+                );
+            }
+
+            if (exception.status() == 409) {
+                throw new InsufficientStockException(
+                        "Insufficient stock for one or more products in this order."
+                );
+            }
+
+            if (exception.status() == 404) {
+                throw new InventoryNotFoundException(
+                        "Inventory not found for one or more products in this order."
+                );
+            }
+
+            throw new InventoryServiceUnavailableException(
+                    "Unable to reserve stock. Inventory Service returned HTTP "
+                            + exception.status()
+            );
+        }
+
         // Record initial order status
         OrderStatusHistory history = new OrderStatusHistory(
                 savedOrder.getId(),
@@ -143,14 +211,50 @@ public class OrderService {
         return orders.map(OrderMapper::toOrderResponse);
     }
 
+
     @Transactional
     public OrderResponse cancelOrder(UUID orderId, UUID userId) {
 
         Order order = orderRepository.findByIdAndUserId(orderId, userId)
-                .orElseThrow(() -> new OrderNotFoundException(orderId));
+                .orElseThrow(() -> new OrderNotFoundException(
+                        orderId
+                ));
 
         if (order.getStatus() != OrderStatus.PENDING) {
-            throw new OrderCancellationNotAllowedException(orderId);
+            throw new IllegalArgumentException(
+                    "Only pending orders can be cancelled."
+            );
+        }
+
+        // Release reserved inventory for every order item.
+        for (OrderItem item : order.getItems()) {
+            try {
+                inventoryClient.releaseStock(
+                        item.getProductId(),
+                        order.getId()
+                );
+
+            } catch (FeignException exception) {
+
+                if (exception.status() == 404) {
+                    throw new InventoryNotFoundException(
+                            "Reservation not found for product: "
+                                    + item.getProductId()
+                    );
+                }
+
+                if (exception.status() == 409) {
+                    throw new IllegalArgumentException(
+                            "Inventory reservation cannot be released for product: "
+                                    + item.getProductId()
+                    );
+                }
+
+                throw new InventoryServiceUnavailableException(
+                        "Unable to release inventory for product: "
+                                + item.getProductId()
+                );
+            }
         }
 
         OrderStatus previousStatus = order.getStatus();
@@ -162,7 +266,7 @@ public class OrderService {
         OrderStatusHistory history = new OrderStatusHistory(
                 savedOrder.getId(),
                 previousStatus,
-                savedOrder.getStatus(),
+                OrderStatus.CANCELLED,
                 userId
         );
 
@@ -170,6 +274,8 @@ public class OrderService {
 
         return OrderMapper.toOrderResponse(savedOrder);
     }
+
+
 
 
     @Transactional
@@ -191,6 +297,40 @@ public class OrderService {
             );
         }
 
+        // Consume reserved inventory when order is confirmed.
+        if (newStatus == OrderStatus.CONFIRMED) {
+
+            for (OrderItem item : order.getItems()) {
+                try {
+                    inventoryClient.confirmStock(
+                            item.getProductId(),
+                            order.getId()
+                    );
+
+                } catch (FeignException exception) {
+
+                    if (exception.status() == 404) {
+                        throw new InventoryNotFoundException(
+                                "Reservation not found for product: "
+                                        + item.getProductId()
+                        );
+                    }
+
+                    if (exception.status() == 409) {
+                        throw new IllegalArgumentException(
+                                "Inventory reservation cannot be confirmed for product: "
+                                        + item.getProductId()
+                        );
+                    }
+
+                    throw new InventoryServiceUnavailableException(
+                            "Unable to confirm inventory for product: "
+                                    + item.getProductId()
+                    );
+                }
+            }
+        }
+
         order.setStatus(newStatus);
 
         Order savedOrder = orderRepository.save(order);
@@ -206,6 +346,7 @@ public class OrderService {
 
         return OrderMapper.toOrderResponse(savedOrder);
     }
+
 
 
     public Page<OrderResponse> getAllOrders(

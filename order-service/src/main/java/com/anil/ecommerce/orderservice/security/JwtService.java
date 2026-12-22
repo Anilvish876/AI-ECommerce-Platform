@@ -10,6 +10,8 @@ import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
 import java.util.UUID;
+import java.time.Instant;
+import java.util.Date;
 
 @Service
 public class JwtService {
@@ -39,5 +41,20 @@ public class JwtService {
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
+    }
+    public String generateServiceToken() {
+        Instant now = Instant.now();
+
+        UUID serviceUserId = UUID.nameUUIDFromBytes(
+                "order-service".getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        );
+
+        return Jwts.builder()
+                .claim("userId", serviceUserId.toString())
+                .claim("role", "SERVICE")
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(300)))
+                .signWith(signingKey)
+                .compact();
     }
 }
