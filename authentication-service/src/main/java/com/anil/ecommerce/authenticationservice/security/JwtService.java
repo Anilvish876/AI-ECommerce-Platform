@@ -1,5 +1,7 @@
+
 package com.anil.ecommerce.authenticationservice.security;
 
+import com.anil.ecommerce.authenticationservice.entity.Role;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
@@ -30,8 +32,8 @@ public class JwtService {
         this.jwtExpirationMs = jwtExpirationMs;
     }
 
-    // Generate JWT token with email and user ID
-    public String generateToken(String email, UUID userId) {
+    // Generate JWT with email, user ID and role
+    public String generateToken(String email, UUID userId, Role role) {
 
         Date issuedAt = new Date();
         Date expiration = new Date(
@@ -41,6 +43,7 @@ public class JwtService {
         return Jwts.builder()
                 .subject(email)
                 .claim("userId", userId.toString())
+                .claim("role", role.name())
                 .issuedAt(issuedAt)
                 .expiration(expiration)
                 .signWith(signingKey)
@@ -55,6 +58,14 @@ public class JwtService {
         return UUID.fromString(userId);
     }
 
+    // Extract role from JWT
+    public Role extractRole(String token) {
+        String role = extractAllClaims(token)
+                .get("role", String.class);
+
+        return Role.valueOf(role);
+    }
+
     // Extract email from JWT
     public String extractUsername(String token) {
         return extractAllClaims(token).getSubject();
@@ -65,7 +76,6 @@ public class JwtService {
 
         try {
             String email = extractUsername(token);
-
             return email.equals(expectedEmail);
 
         } catch (JwtException | IllegalArgumentException ex) {
